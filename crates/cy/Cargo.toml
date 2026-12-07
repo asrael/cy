@@ -1,0 +1,10 @@
+[package]
+name = "cy"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+pxl8.workspace = true
+pxl8-editor.workspace = true
+pxl8-fps.workspace = true
+pxl8-world.workspace = true

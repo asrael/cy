@@ -1,0 +1,4 @@
+{
+  "namespace": "cy",
+  "cutout": ["flash", "glass", "hole", "spark"]
+}

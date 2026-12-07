@@ -1,0 +1,5 @@
+/target
+/assets/scenes/autosave
+*.blend1
+__pycache__/
+.DS_Store

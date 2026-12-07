@@ -1,0 +1,19 @@
+[package]
+name = "cy-desktop"
+version = "0.1.0"
+edition = "2024"
+default-run = "cy"
+
+[[bin]]
+name = "cy"
+path = "src/main.rs"
+
+[dependencies]
+cy = { path = "../cy" }
+pxl8-desktop.workspace = true
+
+[build-dependencies]
+pxl8-pakd.workspace = true
+
+[dev-dependencies]
+pxl8.workspace = true

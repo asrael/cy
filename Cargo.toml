@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["crates/cy", "crates/cy-desktop"]
+default-members = ["crates/cy-desktop"]
+
+[workspace.dependencies]
+pxl8 = { path = "../pxl8/crates/pxl8" }
+pxl8-desktop = { path = "../pxl8/crates/pxl8-desktop" }
+pxl8-editor = { path = "../pxl8/crates/pxl8-editor" }
+pxl8-fps = { path = "../pxl8/crates/pxl8-fps" }
+pxl8-pakd = { path = "../pxl8/crates/pxl8-pakd" }
+pxl8-world = { path = "../pxl8/crates/pxl8-world" }
+
+[profile.dev]
+opt-level = 2
+panic = "abort"
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+panic = "abort"
+strip = true
