@@ -11,12 +11,13 @@ use crate::skills::Training;
 use crate::weapon::{
     AIM_SECS, AIMED, BODY, CALM, DIP, FETCH, FIST, FLASH_HALF, FLASH_LIGHT, FLASH_REACH,
     FLASH_SECS, HOLES, Hole, KICK_BACK, KICK_TIP, Pickup, RELOAD_SECS, RELOAD_SOUNDS, ROOM,
-    SHOT_REACH, SPARK_HALF, SPARK_SECS, SWING, THROW_SECS, aimed, flash, kick, lay, lens, lying,
+    SHOT_REACH, SPARK_HALF, SPARK_SECS, SWING, THROW_SECS, aimed, flash, kick, lay, lens, lens_box, lying,
     slid,
 };
 
 use std::f32::consts::FRAC_PI_3;
 use std::path::Path;
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use pxl8::assets::Assets;
@@ -24,7 +25,7 @@ use pxl8::camera::Camera;
 use pxl8::collision::{Brush, trace_box};
 use pxl8::console::{Console, LogLevel};
 use pxl8::map::{MapEntity, player_start};
-use pxl8::math::{Vec2, Vec3};
+use pxl8::math::{Vec2, Vec3, smoothstep};
 use pxl8::movement::{Cmd, MoveParams, Player, fly, move_player};
 use pxl8::music::Music;
 use pxl8::noise::{hash, unit};
@@ -33,24 +34,24 @@ use pxl8::palette::{Cycle, Palette};
 use pxl8::raster::{PixelLight, Texture};
 use pxl8::shell::{self, Button, Cursor, Key, Timings};
 use pxl8::sky::{Night, Stars, Stop, daylight};
-use pxl8::synth::player::{AudioCmd, Snapshot};
+use pxl8::synth::player::{AudioCmd, Snapshot, heard};
 use pxl8::ui::Picture;
 use pxl8_editor::{Editor, Has, Host, command, edit, help, input};
 use pxl8_fps::arm::{Arm, Fist, Gesture};
 use pxl8_fps::{ViewFeel, clear_ahead};
 use pxl8_world::brushwork::Builder;
 use pxl8_world::day::Day;
-use pxl8_world::door::{USE_REACH, Used, use_door};
+use pxl8_world::door::{Swing, USE_REACH, Used, use_door};
 use pxl8_world::entity::{
     Class, Classname, Component, FACING, FILL, KeyKind, LOCK, MODEL, POINT_LIGHT, Registry,
     SLIDING, Shape, key, text_key,
 };
 use pxl8_world::impostor::{Shades, icon};
 use pxl8_world::level::{Level, Source, sweep_box};
-use pxl8_world::light::{DIE, Flicker, Light, Shine};
+use pxl8_world::light::{DIE, Flicker, Light, PointLight, Shine, lit_by};
 use pxl8_world::prop::{Outfit, Point, Spawned};
 use pxl8_world::render::{Renderer, View};
-use pxl8_world::solid::{Openable, Solid, posed};
+use pxl8_world::solid::{Openable, Solid, posed, smooth_normals, turn};
 use pxl8_world::{Entity, World};
 
 pub const MAP_NAME: &str = "scenes/start.map";
@@ -168,6 +169,13 @@ static REGISTRY: LazyLock<Registry> = LazyLock::new(|| Registry {
             bases: &[&POINT_LIGHT, &FILL],
             model: None,
         },
+        Class {
+            name: "light_neon",
+            shape: Shape::Point,
+            description: "A steady light that comes on at dusk and goes out at dawn.",
+            bases: &[&POINT_LIGHT, &FILL],
+            model: None,
+        },
     ],
 });
 
@@ -216,12 +224,12 @@ struct Things;
 impl Outfit for Things {
     fn takes(&mut self, world: &mut World, _: &mut Builder, _: &[PakModel], point: &Point) -> bool {
         let name = point.class.name;
-        if !matches!(name, "light" | "light_flicker" | "light_night") {
+        if !matches!(name, "light" | "light_flicker" | "light_night" | "light_neon") {
             return false;
         }
         let shine = Shine {
             pos: point.origin,
-            brightness: if name == "light_night" { 0.0 } else { 1.0 },
+            brightness: if matches!(name, "light_night" | "light_neon") { 0.0 } else { 1.0 },
         };
         let light = world.spawn((Classname(name), Light::read(point.entity), shine));
         let flicker = Flicker {
@@ -231,6 +239,10 @@ impl Outfit for Things {
         };
         match name {
             "light_night" => world.insert(light, (flicker, NightLamp)),
+            "light_neon" => {
+                let steady = Flicker { fire: false, ..flicker };
+                world.insert(light, (steady, NightLamp))
+            }
             "light_flicker" => world.insert_one(light, flicker),
             _ => Ok(()),
         }
@@ -256,6 +268,16 @@ impl Outfit for Things {
         (world.insert(spawned.prop, (lying, Pickup(stack)))).expect("the prop was just spawned");
     }
 }
+
+/// How far off a sound in the world is heard at all.
+const EARSHOT: f32 = 768.0;
+
+/// How near a lamp sight may stop and still have reached it: the lamp's own
+/// housing stands round its light.
+const LAMP_BODY: f32 = 24.0;
+/// How dark what is in hand falls against the eye at a scope, the reach at
+/// which it starts to clear and the further reach over which it does.
+const BLUR: (f32, f32, f32) = (0.3, 4.0, 10.0);
 
 /// How the player moves: a walking pace that stops where it is told to, not
 /// the engine's default run.
@@ -425,6 +447,9 @@ impl Game {
             struck: None,
             wants_quit: false,
         };
+        // The frame at the display's own rows, and each pixel rastered once.
+        game.renderer.hd = true;
+        game.renderer.set_supersample(1);
         (game.day.time, game.day.colors) = (START_TIME, &SKY);
         game.set_world(&entities);
         game.respawn();
@@ -631,8 +656,14 @@ impl Game {
                 }
             }
             Some(Target::Door(door)) => {
-                if let Used::Locked = use_door(&mut self.level.world, door, |_| false) {
-                    self.say("It's locked.");
+                let world = &mut self.level.world;
+                let shut = world.get::<&Swing>(door).is_ok_and(|s| s.target == 0.0);
+                let at = (world.get::<&Solid>(door)).map(|s| (s.shut_min + s.shut_max) * 0.5);
+                let at = at.unwrap_or(self.player.origin);
+                match use_door(world, door, |_| false) {
+                    Used::Locked => self.say("It's locked."),
+                    _ if shut => self.sound_at("door_open", at),
+                    _ => self.sound_at("door_close", at),
                 }
             }
             None => {}
@@ -786,6 +817,15 @@ impl Game {
         Some(self.inventory.get(*id)?.stack)
     }
 
+    /// Play the sound called `name` as it is heard from `at`.
+    fn sound_at(&mut self, name: &str, at: Vec3) {
+        let (eye, yaw) = (self.player.eye(&self.params), self.player.yaw);
+        let ears = heard(eye, Vec3::new(yaw.sin(), -yaw.cos(), 0.0), at, EARSHOT);
+        if let Some(found) = self.assets.sounds.iter().find(|s| s.name == name) {
+            self.sounds.push(AudioCmd::SoundAt(found.sound.clone(), ears));
+        }
+    }
+
     /// Play the sound called `name`.
     fn sound(&mut self, name: &str) {
         if let Some(found) = self.assets.sounds.iter().find(|s| s.name == name) {
@@ -865,7 +905,9 @@ impl Game {
         {
             (self.hand, self.both) = (Some((id, arm)), both);
         }
-        let kick = kick(self.since_shot);
+        // Through a scope the eye is against the weapon, which a shot
+        // would throw through it: there the shot is felt in the aim alone.
+        let kick = if self.zoom().is_some() { 0.0 } else { kick(self.since_shot) };
         let gesture = Gesture {
             pitch: lowered.pitch - KICK_TIP * kick,
             offset: lowered.offset + KICK_BACK * kick,
@@ -898,14 +940,31 @@ impl Game {
         let (w, h) = (self.renderer.width, self.renderer.height);
         let spots = || lens(w, h).flatten();
         let glass: Option<Vec<u32>> = self.zoom().map(|zoom| {
+            // Only the glass is kept of what the scope sees.
+            self.renderer.scissor = Some(lens_box(w, h));
             self.draw(eye, muzzle, Some(zoom));
+            self.renderer.scissor = None;
             spots().map(|at| self.renderer.color[at]).collect()
         });
         self.draw(eye, muzzle, None);
         for (at, seen) in spots().zip(glass.into_iter().flatten()) {
             self.renderer.color[at] = seen;
         }
-        &self.renderer.color
+        self.renderer.resolve()
+    }
+
+    /// The burning lights that reach `eye` with nothing opaque between, and
+    /// how brightly each burns.
+    fn lamps(&self, eye: Vec3) -> (Vec<PointLight>, Vec<f32>) {
+        let level = &self.level;
+        (level.sources.iter().zip(&level.brightness))
+            .filter(|&(source, &bright)| {
+                let far = source.pos.distance(eye);
+                let clear = || level.sight(&self.params, eye, source.pos).0 * far > far - LAMP_BODY;
+                bright > 0.0 && far < source.radius && clear()
+            })
+            .map(|(source, bright)| (*source, *bright))
+            .unzip()
     }
 
     /// Raster the world as `eye` sees it with the flash of a shot at `muzzle`:
@@ -935,6 +994,8 @@ impl Game {
             pixel_light: muzzle
                 .map(|at| PixelLight::new(&camera, w, h, at, FLASH_LIGHT, FLASH_REACH)),
         };
+        let (near, bright) = self.lamps(eye);
+        let scoped = self.zoom().is_some();
         let levels = [&self.level];
         self.renderer.glow.strength = GLOW.0 + (GLOW.1 - GLOW.0) * daylight(self.day.time);
         self.renderer.begin(view, &levels);
@@ -942,23 +1003,36 @@ impl Game {
         let textures = &self.assets.textures;
         let (overlay, sway) = (vec![0.0; textures.len()], vec![None; textures.len()]);
         let mut queue = (self.renderer).queue(&levels, textures, &overlay, &sway);
-        if let Some((_, arm)) = self.hand.as_ref().filter(|_| unscoped) {
-            for tri in posed(&arm.solid, &arm.solid.tris) {
+        // What is in hand takes the light of every lamp the eye can see, as
+        // well as the sky's, each corner by the normal the sky lit it by.
+        // Against a scope the eye is on the far end of it, and what is under
+        // its cheek is a shape out of focus and in its own shadow.
+        let shade = |v: Vec3| match scoped {
+            true => BLUR.0 + (1.0 - BLUR.0) * smoothstep((v.distance(eye) - BLUR.1) / BLUR.2),
+            false => 1.0,
+        };
+        let mut carry = |solid: &Solid, part: Range<usize>| {
+            let normals = smooth_normals(&solid.tris, BODY.crease);
+            let sc = solid.angle.sin_cos();
+            for (mut tri, normals) in posed(solid, &solid.tris[part.clone()]).zip(&normals[part]) {
+                for ((light, v), normal) in tri.light.iter_mut().zip(tri.v).zip(normals) {
+                    let lit = lit_by(&near, &bright, *light, v, turn(*normal, sc), None);
+                    *light = lit * shade(v);
+                }
                 queue.push(&tri, None);
             }
+        };
+        if let Some((_, arm)) = self.hand.as_ref().filter(|_| unscoped) {
+            carry(&arm.solid, 0..arm.solid.tris.len());
             let clip = self.clip.as_ref().filter(|_| self.loaded);
             let parts = [self.slide.as_ref(), clip];
             for part in parts.into_iter().flatten() {
-                for tri in posed(&part.solid, &part.solid.tris[..part.holds()]) {
-                    queue.push(&tri, None);
-                }
+                carry(&part.solid, 0..part.holds());
             }
         }
         if let Some((off, Some(clip))) = self.off.as_ref().filter(|_| self.hand.is_some()) {
             let from = if *clip { 0 } else { off.holds() };
-            for tri in posed(&off.solid, &off.solid.tris[from..]) {
-                queue.push(&tri, None);
-            }
+            carry(&off.solid, from..off.solid.tris.len());
         }
         let named = |name: &str| {
             let tex = textures.iter().position(|(n, _)| n == name)?;
@@ -1276,7 +1350,11 @@ impl shell::Game for Game {
     }
 
     fn frame_size(&self) -> (usize, usize) {
-        (self.renderer.width, self.renderer.height)
+        self.renderer.frame_size()
+    }
+
+    fn hd(&self) -> bool {
+        self.renderer.hd
     }
 
     fn resize(&mut self, width: usize, height: usize) {

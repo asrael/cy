@@ -215,9 +215,21 @@ pub const AIM_SECS: f32 = 0.14;
 pub const AIMED: Gesture = pose(0.0, 0.0, Vec3::new(-3.7, 5.5, 1.06));
 pub const GLASS: f32 = 0.22;
 
+/// The middle of a `w` by `h` picture and how far from it, in pixels, a
+/// scope's glass reaches.
+fn glass(w: usize, h: usize) -> (i32, i32, i32) {
+    (w as i32 / 2, h as i32 / 2, (GLASS * h as f32) as i32 + 1)
+}
+
+/// The rows and the columns of a `w` by `h` picture that hold all of [`lens`].
+pub fn lens_box(w: usize, h: usize) -> (Range<usize>, Range<usize>) {
+    let (x, y, r) = glass(w, h);
+    ((y - r) as usize..(y + r + 1) as usize, (x - r) as usize..(x + r) as usize)
+}
+
 /// The pixels of a `w` by `h` picture a scope's glass covers, a row at a time.
 pub fn lens(w: usize, h: usize) -> impl Iterator<Item = Range<usize>> {
-    let (x, y, r) = (w as i32 / 2, h as i32 / 2, (GLASS * h as f32) as i32 + 1);
+    let (x, y, r) = glass(w, h);
     (y - r..=y + r).map(move |row| {
         let half = ((r * r - (row - y).pow(2)) as f32).sqrt() as i32;
         let at = row * w as i32 + x;

@@ -9,6 +9,7 @@ use crate::{Game, Target};
 
 use pxl8::inventory::BAR;
 use pxl8::palette::RAMP_STEPS;
+use pxl8::raster::bayer;
 use pxl8::shell::{Button, Key};
 use pxl8::ui::{CHAR, Inks, LINE, Painter, Picture, Rect, scale_for, wrap};
 use pxl8_world::door::Swing;
@@ -89,6 +90,8 @@ pub struct Hud {
     pointer: (i32, i32),
     scale: usize,
     size: (i32, i32),
+    /// The rows at the foot of the grid the dock covers.
+    foot: i32,
     /// The item the pointer carries, and where on it the pointer holds.
     drag: Option<(u32, (i32, i32))>,
     /// The item the inventory tells about, and the skill the character
@@ -142,7 +145,8 @@ enum Hit {
 }
 
 impl Layout {
-    fn new((w, h): (i32, i32)) -> Self {
+    /// The layout of a `w` by `h` grid whose lowest `foot` rows are covered.
+    fn new((w, h): (i32, i32), foot: i32) -> Self {
         let cell = CELL as i32;
         let body = Rect::new((w - BODY.0) / 2, 52, BODY.0, BODY.1);
         let grid = Rect::new(
@@ -158,7 +162,7 @@ impl Layout {
             grid,
             belt: Rect::new(
                 (w - BAR as i32 * cell) / 2,
-                h - GAP - cell,
+                h - foot - GAP - cell,
                 BAR as i32 * cell,
                 cell,
             ),
@@ -219,7 +223,7 @@ impl Game {
 
     /// A mouse button pressed or let go over a screen.
     pub(crate) fn hud_button(&mut self, button: Button, down: bool) {
-        let layout = Layout::new(self.hud.size);
+        let layout = Layout::new(self.hud.size, self.hud.foot);
         let (x, y) = self.hud.pointer;
         let hit = layout.hit(x, y);
         if let (Button::Left, true, Hit::Tab(tab)) = (button, down, &hit) {
@@ -273,15 +277,17 @@ impl Game {
         }
     }
 
-    /// Draw the HUD, or the screen that is up, over the top `rows` rows of a
-    /// window `w` by `h`.
+    /// Draw the HUD, or the screen that is up, over a window `w` by `h` whose
+    /// top `rows` rows the dock leaves showing: the belt stands clear of the
+    /// dock, and the rest keeps its place over the scene.
     pub(crate) fn draw_hud(&mut self, dst: &mut [u32], w: usize, h: usize, rows: usize) {
         let scale = scale_for(h, UI_ROWS);
         let palette = &self.assets.palette;
-        let mut p = Painter::new(&mut dst[..w * rows], (w, rows), scale, palette, INKS, None);
+        let mut p = Painter::new(dst, (w, h), scale, palette, INKS, None);
         let size = (p.w as i32, p.h as i32);
-        (self.hud.scale, self.hud.size) = (scale, size);
-        let layout = Layout::new(size);
+        let foot = (h - rows).div_ceil(scale) as i32;
+        (self.hud.scale, self.hud.size, self.hud.foot) = (scale, size, foot);
+        let layout = Layout::new(size, foot);
         let in_hand = self.hand.as_ref().map(|(held, _)| *held);
         belt(&mut p, layout.belt, &self.inventory, &self.icons, in_hand);
         let Some(tab) = self.hud.tab else {
@@ -620,29 +626,68 @@ fn tally(p: &mut Painter, r: Rect, stack: &Stack) {
     p.words_fine(x, 2 * (r.y + 3), &n, INK, 1.5);
 }
 
-/// A scope about its glass: its tube with a knob above and to the right,
-/// the shade the tube casts in the glass, and in the glass the mark it is
-/// aimed by, rungs below that for a shot's drop, and the metres to what it
-/// is on.
+/// The ramps a scope's housing is painted in, and the light it sits under:
+/// from above and a little to the left.
+const RUBBER: u8 = 0;
+const METAL: u8 = 2;
+const FIBRE: u8 = 9;
+const LIGHT: (f32, f32) = (-0.5, -0.87);
+/// The red a scope's aiming mark is lit in.
+const MARK: u8 = ink(FIBRE, 12);
+
+/// The step of `ramp` nearest tone `t` at `(x, y)`, dithered between the two
+/// steps `t` lies between.
+fn toned(p: &mut Painter, x: i32, y: i32, ramp: u8, t: f32) {
+    let step = t + bayer(x as usize & 3, y as usize & 3);
+    p.put(x, y, ink(ramp, step.clamp(1.0, 15.0) as u8));
+}
+
+/// One of a scope's adjuster caps, seen from behind as a knurled block:
+/// lit along its upper and left edges, its grooves across `r` or down it.
+fn cap(p: &mut Painter, r: Rect, upright: bool) {
+    for dy in 0..r.h {
+        for dx in 0..r.w {
+            let groove = if upright { dy } else { dx } / 2 % 2 == 0;
+            let lit = match (dx, dy) {
+                (0, _) | (_, 0) => 2.0,
+                _ if dx == r.w - 1 || dy == r.h - 1 => -1.4,
+                _ => 0.0,
+            };
+            let t = 2.6 + lit + if groove { 0.7 } else { -0.5 };
+            toned(p, r.x + dx, r.y + dy, METAL, t);
+        }
+    }
+}
+
+/// A compact prism scope about its glass, seen from behind: the rubber of
+/// its eyepiece and the barrel round that, an adjuster cap above with the
+/// lit end of its fibre over it and another cap to the right, and the shade
+/// the eyepiece casts in the glass; in the glass the mark it is aimed by,
+/// rungs below that for a shot's drop, and the metres to what it is on.
 fn scope(p: &mut Painter, range: Option<f32>) {
     let (x, y) = (p.w as i32 / 2, p.h as i32 / 2);
     let glass = (GLASS * p.h as f32) as i32;
     let (u, wall) = (glass / 12, glass / 4);
     let rim = glass + wall;
-    let knob = 2 * u;
-    for (kx, ky) in [(x, y - rim), (x + rim, y)] {
-        for dy in -knob..=knob {
-            let half = ((knob * knob - dy * dy) as f32).sqrt() as i32;
-            fill(p, Rect::new(kx - half, ky + dy, 2 * half + 1, 1), BLACK);
-            for across in [kx - half, kx + half] {
-                p.put(across, ky + dy, FAINT);
+    let housing = Rect::new(x - u, y - rim - 3 * u, 2 * u, 2 * u);
+    for dy in 0..housing.h {
+        for dx in 0..housing.w {
+            let (at, edge) = ((housing.x + dx, housing.y + dy), dx == 0 || dx == housing.w - 1);
+            match dy {
+                _ if edge || dy == 0 => toned(p, at.0, at.1, METAL, 1.6 + f32::from(dy == 0)),
+                _ => toned(p, at.0, at.1, FIBRE, 12.5 - dy as f32 * 3.0 / housing.h as f32),
             }
         }
     }
+    cap(p, Rect::new(x - 3 * u, y - rim - 2 * u, 6 * u, 3 * u), false);
+    cap(p, Rect::new(x + rim - u, y - 3 * u, 3 * u, 6 * u), true);
     for dy in -rim..=rim {
         for dx in -rim..=rim {
-            let off = ((dx * dx + dy * dy) as f32).sqrt() as i32 - glass;
+            let r = ((dx * dx + dy * dy) as f32).sqrt();
+            let (off, part) = (r as i32 - glass, (r - glass as f32) / wall as f32);
             let (at, fine) = ((x + dx, y + dy), (2 * (x + dx), 2 * (y + dy)));
+            // How squarely this part of the ring faces the light.
+            let lit = (dx as f32 * LIGHT.0 + dy as f32 * LIGHT.1) / r.max(1.0);
             match off {
                 _ if off < -2 * u || off > wall => {}
                 _ if off < -u => p.put_fine(fine.0, fine.1, BLACK),
@@ -650,10 +695,19 @@ fn scope(p: &mut Painter, range: Option<f32>) {
                     p.put_fine(fine.0, fine.1, BLACK);
                     p.put_fine(fine.0 + 1, fine.1 + 1, BLACK);
                 }
-                _ if off < 2 || off == wall => p.put(at.0, at.1, FAINT),
-                _ if off < wall / 3 => p.put(at.0, at.1, RAISED),
-                _ if off == 2 * wall / 3 => p.put(at.0, at.1, PLATE),
-                _ => p.put(at.0, at.1, BLACK),
+                // The lip of the eyepiece, and the rubber falling away from
+                // it toward the glass: ribbed, and lit from underneath.
+                _ if part < 0.06 => toned(p, at.0, at.1, RUBBER, 4.4 + 2.2 * lit),
+                _ if part < 0.42 => {
+                    let rib = if off % 3 == 0 { 0.7 } else { 0.0 };
+                    toned(p, at.0, at.1, RUBBER, 2.1 - 1.1 * lit + rib);
+                }
+                _ if part < 0.5 => p.put(at.0, at.1, BLACK),
+                _ if part < 0.94 => {
+                    let round = 1.0 - ((part - 0.72) / 0.22).powi(2);
+                    toned(p, at.0, at.1, METAL, 1.8 + 2.4 * lit + 1.2 * round);
+                }
+                _ => toned(p, at.0, at.1, METAL, 1.2 + 0.8 * lit),
             }
         }
     }
@@ -667,7 +721,7 @@ fn scope(p: &mut Painter, range: Option<f32>) {
     }
     for d in 0..=u / 2 + 3 {
         for across in [x - d, x + d] {
-            fill(p, Rect::new(across, y + d, 1, 2), HOT);
+            fill(p, Rect::new(across, y + d, 1, 2), MARK);
         }
     }
     let far = range.map_or("---".to_string(), |far| format!("{far:.0}m"));

@@ -536,6 +536,180 @@
 "radius" "256"
 }
 {
+"classname" "light_neon"
+"origin" "-24 0 112"
+"color" "240 56 188"
+"radius" "144"
+}
+{
+"classname" "light_neon"
+"origin" "-48 -160 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
+"classname" "light_neon"
+"origin" "-48 -96 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
+"classname" "light_neon"
+"origin" "-48 -32 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
+"classname" "light_neon"
+"origin" "-48 32 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
+"classname" "light_neon"
+"origin" "-48 96 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
+"classname" "light_neon"
+"origin" "-48 160 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
+"classname" "light_neon"
+"origin" "560 -160 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
+"classname" "light_neon"
+"origin" "560 -96 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
+"classname" "light_neon"
+"origin" "560 -32 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
+"classname" "light_neon"
+"origin" "560 32 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
+"classname" "light_neon"
+"origin" "560 96 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
+"classname" "light_neon"
+"origin" "560 160 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
+"classname" "light_neon"
+"origin" "32 -240 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
+"classname" "light_neon"
+"origin" "96 -240 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
+"classname" "light_neon"
+"origin" "160 -240 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
+"classname" "light_neon"
+"origin" "224 -240 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
+"classname" "light_neon"
+"origin" "288 -240 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
+"classname" "light_neon"
+"origin" "352 -240 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
+"classname" "light_neon"
+"origin" "416 -240 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
+"classname" "light_neon"
+"origin" "480 -240 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
+"classname" "light_neon"
+"origin" "32 240 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
+"classname" "light_neon"
+"origin" "96 240 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
+"classname" "light_neon"
+"origin" "160 240 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
+"classname" "light_neon"
+"origin" "224 240 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
+"classname" "light_neon"
+"origin" "288 240 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
+"classname" "light_neon"
+"origin" "352 240 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
+"classname" "light_neon"
+"origin" "416 240 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
+"classname" "light_neon"
+"origin" "480 240 124"
+"color" "22 56 66"
+"radius" "176"
+}
+{
 "classname" "light_night"
 "origin" "-65 -184 126"
 "color" "255 200 90"
