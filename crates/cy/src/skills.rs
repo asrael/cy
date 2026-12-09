@@ -1,12 +1,15 @@
 //! What the player is trained in, and what training buys.
 
-pub struct Skill {
-    pub name: &'static str,
-    pub about: &'static str,
-}
+/// The share of a gun's kick and reload time each rank takes off.
+const EASE: f32 = 0.15;
 
 pub const PISTOLS: usize = 0;
+
+/// The ranks of a skill, the least first.
+pub const RANKS: [&str; 4] = ["Untrained", "Trained", "Advanced", "Master"];
+
 pub const RIFLES: usize = 1;
+
 pub static SKILLS: [Skill; 2] = [
     Skill {
         name: "Pistols",
@@ -17,10 +20,11 @@ pub static SKILLS: [Skill; 2] = [
         about: "Carbines and rifles, held in both hands. Training keeps the muzzle down through a burst and quickens the reload.",
     },
 ];
-/// The ranks of a skill, the least first.
-pub const RANKS: [&str; 4] = ["Untrained", "Trained", "Advanced", "Master"];
-/// The share of a gun's kick and reload time each rank takes off.
-const EASE: f32 = 0.15;
+
+pub struct Skill {
+    pub name: &'static str,
+    pub about: &'static str,
+}
 
 /// The player's rank in each skill, and the points left to raise them with.
 pub struct Training {

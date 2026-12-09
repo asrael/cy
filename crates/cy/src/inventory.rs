@@ -1,13 +1,15 @@
 //! What the inventory holds: stacks of the catalogue's items.
 
-use crate::items::ItemDef;
+use std::convert::Infallible;
 
 use pxl8::inventory::Stackable;
 
-use std::convert::Infallible;
+use crate::items::ItemDef;
 
 pub const COLS: u8 = 8;
 pub const ROWS: u8 = 5;
+
+pub type Inventory = pxl8::inventory::Inventory<Stack>;
 
 #[derive(Clone, Copy)]
 pub struct Stack {
@@ -63,5 +65,3 @@ impl Stackable for Stack {
         self.def.gun.is_some()
     }
 }
-
-pub type Inventory = pxl8::inventory::Inventory<Stack>;

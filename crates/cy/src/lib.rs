@@ -1,24 +1,16 @@
+#[cfg(test)]
+mod fgd;
+
 mod hud;
 mod inventory;
 mod items;
 mod skills;
 mod weapon;
 
-use crate::hud::{CELL, FULL_HEALTH, Hud, Tab};
-use crate::inventory::{Inventory, Stack};
-use crate::items::{ITEMS, ItemDef, item};
-use crate::skills::Training;
-use crate::weapon::{
-    AIM_SECS, AIMED, BODY, CALM, DIP, FETCH, FIST, FLASH_HALF, FLASH_LIGHT, FLASH_REACH,
-    FLASH_SECS, HOLES, Hole, KICK_BACK, KICK_TIP, Pickup, RELOAD_SECS, RELOAD_SOUNDS, ROOM,
-    SHOT_REACH, SPARK_HALF, SPARK_SECS, SWING, THROW_SECS, aimed, flash, kick, lay, lens, lens_box, lying,
-    slid,
-};
-
 use std::f32::consts::FRAC_PI_3;
-use std::path::Path;
 use std::ops::Range;
-use std::sync::LazyLock;
+use std::path::Path;
+use std::sync::{Arc, LazyLock};
 
 use pxl8::assets::Assets;
 use pxl8::camera::Camera;
@@ -39,55 +31,91 @@ use pxl8::ui::Picture;
 use pxl8_editor::{Editor, Has, Host, command, edit, help, input};
 use pxl8_fps::arm::{Arm, Fist, Gesture};
 use pxl8_fps::{ViewFeel, clear_ahead};
+use pxl8_world::body::{Body, play};
 use pxl8_world::brushwork::Builder;
 use pxl8_world::day::Day;
 use pxl8_world::door::{Swing, USE_REACH, Used, use_door};
 use pxl8_world::entity::{
-    Class, Classname, Component, FACING, FILL, KeyKind, LOCK, MODEL, POINT_LIGHT, Registry,
-    SLIDING, Shape, key, text_key,
+    CLIP, Class, Classname, Component, FACING, FILL, KeyKind, LOCK, MODEL, NPC, POINT_LIGHT,
+    Registry, SLIDING, Shape, key, text_key,
 };
 use pxl8_world::impostor::{Shades, icon};
 use pxl8_world::level::{Level, Source, sweep_box};
 use pxl8_world::light::{DIE, Flicker, Light, PointLight, Shine, lit_by};
 use pxl8_world::prop::{Outfit, Point, Spawned};
 use pxl8_world::render::{Renderer, View};
-use pxl8_world::solid::{Openable, Solid, posed, smooth_normals, turn};
+use pxl8_world::solid::{Openable, Solid, posed, relight_smooth};
 use pxl8_world::{Entity, World};
+
+use crate::hud::{CELL, FULL_HEALTH, Hud, Tab};
+use crate::inventory::{Inventory, Stack};
+use crate::items::{ITEMS, ItemDef, item};
+use crate::skills::Training;
+use crate::weapon::{
+    AIM_SECS, AIMED, BODY, CALM, DIP, FETCH, FIST, FLASH_HALF, FLASH_LIGHT, FLASH_REACH,
+    FLASH_SECS, HOLES, Hole, KICK_BACK, KICK_TIP, Pickup, RELOAD_SECS, RELOAD_SOUNDS, ROOM,
+    SHOT_REACH, SPARK_HALF, SPARK_SECS, SWING, THROW_SECS, aimed, flash, kick, lay, lens, lens_box,
+    lying, slid,
+};
+
+/// How dark what is in hand falls against the eye at a scope, the reach at
+/// which it starts to clear and the further reach over which it does.
+const BLUR: (f32, f32, f32) = (0.3, 4.0, 10.0);
+
+const COMPONENTS: &[&Component] =
+    &[&CLIP, &FACING, &FILL, &GUN, &LOCK, &MODEL, &POINT_LIGHT, &SLIDING];
+
+/// What the Entities tab names on an entity.
+const COMPONENT_NAMES: &[(&str, Has)] = &[
+    ("Solid", |e| e.has::<Solid>()),
+    ("Body", |e| e.has::<Body>()),
+    ("Openable", |e| e.has::<Openable>()),
+    ("Light", |e| e.has::<Light>()),
+    ("Flicker", |e| e.has::<Flicker>()),
+    ("Pickup", |e| e.has::<Pickup>()),
+];
+
+/// The angle, in degrees, past which two faces of a prop meet at a hard
+/// edge; under it light runs smoothly across them.
+const CREASE: f32 = 40.0;
+
+/// Half the room a dropped item needs.
+const DROP_HALF: Vec3 = Vec3::splat(4.0);
+
+/// How far ahead a dropped item lands.
+const DROP_REACH: f32 = 40.0;
+
+/// Below this much daylight the night lamps burn.
+const DUSK: f32 = 0.35;
+
+/// How far off a sound in the world is heard at all.
+const EARSHOT: f32 = 768.0;
+
+/// The health a landing costs for each unit a second over the safe speed.
+const FALL_HURT: f32 = 0.12;
+
+/// How strongly light spills round what glows, by night and at noon.
+const GLOW: (f32, f32) = (1.8, 0.7);
+
+const GUN: Component = Component {
+    name: "Gun",
+    keys: &[key("empty", KeyKind::Flag, "0", "Lies with no clip in it")],
+};
+
+/// The height of the internal frame a game starts at; the shell resizes it to
+/// the display's aspect.
+const IH: usize = 540;
+
+/// The width of the internal frame a game starts at; the shell resizes it to
+/// the display's aspect.
+const IW: usize = 960;
+
+/// How near a lamp sight may stop and still have reached it: the lamp's own
+/// housing stands round its light.
+const LAMP_BODY: f32 = 24.0;
 
 pub const MAP_NAME: &str = "scenes/start.map";
 
-/// The internal frame a game starts at; the shell resizes it to the
-/// display's aspect.
-const IW: usize = 960;
-const IH: usize = 540;
-/// Movement runs on a fixed 125 Hz tick, whatever the frame rate.
-const TICK: f32 = 1.0 / 125.0;
-/// Mouse-look sensitivity, radians per pixel of raw motion, and how much the
-/// eye takes in from top to bottom, in radians.
-const SENS: f32 = 0.0022;
-const WIDE: f32 = FRAC_PI_3;
-/// The hour the game begins at, as a share of the day: late afternoon, with
-/// dusk a moment off.
-const START_TIME: f32 = 0.72;
-/// A landing faster than this hurts, by this much health for each unit a
-/// second over.
-const SAFE_FALL: f32 = 400.0;
-const FALL_HURT: f32 = 0.12;
-/// How far ahead a dropped item lands, and half the room it needs.
-const DROP_REACH: f32 = 40.0;
-const DROP_HALF: Vec3 = Vec3::splat(4.0);
-/// Below this much daylight the night lamps burn.
-const DUSK: f32 = 0.35;
-/// How strongly light spills round what glows, by night and at noon.
-const GLOW: (f32, f32) = (1.8, 0.7);
-/// The sky's zenith and horizon at midnight, dawn, noon and dusk: a city's,
-/// hazed by day and glowing at its edge by night.
-const SKY: [Stop; 4] = [
-    (0.00, 0x00060410, 0x002c1030),
-    (0.25, 0x00283a5c, 0x00b86a5a),
-    (0.50, 0x004a6c96, 0x00a4b0b4),
-    (0.75, 0x00301c3a, 0x00b04a2a),
-];
 /// The night over a city: few stars, none of them colored or pointed.
 const NIGHT: Night = Night {
     faint: 900,
@@ -96,11 +124,9 @@ const NIGHT: Night = Night {
     ..Night::PLAIN
 };
 
-const GUN: Component = Component {
-    name: "Gun",
-    keys: &[key("empty", KeyKind::Flag, "0", "Lies with no clip in it")],
-};
-const COMPONENTS: &[&Component] = &[&SLIDING, &LOCK, &MODEL, &FACING, &POINT_LIGHT, &FILL, &GUN];
+/// What names a glowing texture's unlit twin: faces painted `emitter` wear
+/// `emitter_off` while the night lamps are out.
+const OFF: &str = "_off";
 
 /// The classes this game's maps spawn.
 static REGISTRY: LazyLock<Registry> = LazyLock::new(|| Registry {
@@ -120,6 +146,7 @@ static REGISTRY: LazyLock<Registry> = LazyLock::new(|| Registry {
             bases: &[&MODEL, &FACING],
             model: None,
         },
+        NPC,
         Class {
             name: "weapon_pistol",
             shape: Shape::Point,
@@ -179,139 +206,34 @@ static REGISTRY: LazyLock<Registry> = LazyLock::new(|| Registry {
     ],
 });
 
-/// What the Entities tab names on an entity.
-const COMPONENT_NAMES: &[(&str, Has)] = &[
-    ("Solid", |e| e.has::<Solid>()),
-    ("Openable", |e| e.has::<Openable>()),
-    ("Light", |e| e.has::<Light>()),
-    ("Flicker", |e| e.has::<Flicker>()),
-    ("Pickup", |e| e.has::<Pickup>()),
+/// A landing faster than this hurts, in units a second.
+const SAFE_FALL: f32 = 400.0;
+
+/// Mouse-look sensitivity, radians per pixel of raw motion.
+const SENS: f32 = 0.0022;
+
+/// The sky's zenith and horizon at midnight, dawn, noon and dusk: a city's,
+/// hazed by day and glowing at its edge by night.
+const SKY: [Stop; 4] = [
+    (0.00, 0x00060410, 0x002c1030),
+    (0.25, 0x00283a5c, 0x00b86a5a),
+    (0.50, 0x004a6c96, 0x00a4b0b4),
+    (0.75, 0x00301c3a, 0x00b04a2a),
 ];
 
-/// Every catalogue item's picture, from its models and their skins; a blank
-/// where the pak has none of them.
-fn icons(models: &[PakModel], textures: &[(String, Texture)], palette: &Palette) -> Vec<Picture> {
-    let shades = Shades::new(palette);
-    (ITEMS.iter())
-        .map(|def| {
-            let size = (def.size.0 as usize * CELL, def.size.1 as usize * CELL);
-            let parts: Vec<(&PakModel, &Texture)> = (def.parts(true))
-                .filter_map(|part| {
-                    let skin = format!("{SKIN_PREFIX}{part}");
-                    let model = models.iter().find(|m| m.name == part)?;
-                    Some((model, &textures.iter().find(|(name, _)| *name == skin)?.1))
-                })
-                .collect();
-            match parts.is_empty() {
-                false => icon(&parts, &shades, size, def.view),
-                true => Picture {
-                    w: size.0,
-                    h: size.1,
-                    indices: vec![0; size.0 * size.1],
-                },
-            }
-        })
-        .collect()
-}
+/// The hour the game begins at, as a share of the day: late afternoon, with
+/// dusk a moment off.
+const START_TIME: f32 = 0.72;
 
-/// Marks a lamp that burns only by night.
-struct NightLamp;
+/// Texels every texture puts in each of a map's: all of cy's are painted at
+/// twice the grain maps are laid in.
+const TEXELS: f32 = 2.0;
 
-/// What this game spawns of its own from a map's points: its lights, and
-/// its items as things to pick up.
-struct Things;
+/// Movement runs on a fixed 125 Hz tick, whatever the frame rate.
+const TICK: f32 = 1.0 / 125.0;
 
-impl Outfit for Things {
-    fn takes(&mut self, world: &mut World, _: &mut Builder, _: &[PakModel], point: &Point) -> bool {
-        let name = point.class.name;
-        if !matches!(name, "light" | "light_flicker" | "light_night" | "light_neon") {
-            return false;
-        }
-        let shine = Shine {
-            pos: point.origin,
-            brightness: if matches!(name, "light_night" | "light_neon") { 0.0 } else { 1.0 },
-        };
-        let light = world.spawn((Classname(name), Light::read(point.entity), shine));
-        let flicker = Flicker {
-            level: shine.brightness,
-            fire: true,
-            ..Flicker::default()
-        };
-        match name {
-            "light_night" => world.insert(light, (flicker, NightLamp)),
-            "light_neon" => {
-                let steady = Flicker { fire: false, ..flicker };
-                world.insert(light, (steady, NightLamp))
-            }
-            "light_flicker" => world.insert_one(light, flicker),
-            _ => Ok(()),
-        }
-        .expect("the light was just spawned");
-        true
-    }
-
-    fn outfit(
-        &mut self,
-        world: &mut World,
-        b: &mut Builder,
-        models: &[PakModel],
-        spawned: &Spawned,
-    ) {
-        let Some(def) = item(spawned.point.class.name) else {
-            return;
-        };
-        let mut stack = Stack::new(def);
-        if def.gun.is_some() && text_key(spawned.point.entity, &GUN, "empty") == "1" {
-            stack.rounds = None;
-        }
-        let lying = lying(b, models, stack, spawned.pose);
-        (world.insert(spawned.prop, (lying, Pickup(stack)))).expect("the prop was just spawned");
-    }
-}
-
-/// How far off a sound in the world is heard at all.
-const EARSHOT: f32 = 768.0;
-
-/// How near a lamp sight may stop and still have reached it: the lamp's own
-/// housing stands round its light.
-const LAMP_BODY: f32 = 24.0;
-/// How dark what is in hand falls against the eye at a scope, the reach at
-/// which it starts to clear and the further reach over which it does.
-const BLUR: (f32, f32, f32) = (0.3, 4.0, 10.0);
-
-/// How the player moves: a walking pace that stops where it is told to, not
-/// the engine's default run.
-fn walk_params() -> MoveParams {
-    let gravity: f32 = 900.0;
-    MoveParams {
-        gravity,
-        stop_speed: 120.0,
-        friction: 8.0,
-        accelerate: 8.0,
-        max_speed: 230.0,
-        jump_speed: (2.0 * gravity * 45.0).sqrt(),
-        ..MoveParams::default()
-    }
-}
-
-/// The keys held.
-#[derive(Clone, Copy, Default)]
-struct Held {
-    fwd: bool,
-    back: bool,
-    left: bool,
-    right: bool,
-    jump: bool,
-    down: bool,
-    use_: bool,
-}
-
-/// What use would work, were it pressed now.
-#[derive(Clone, Copy)]
-enum Target {
-    Item(Entity, Stack),
-    Door(Entity),
-}
+/// How much the eye takes in from top to bottom, in radians.
+const WIDE: f32 = FRAC_PI_3;
 
 pub struct Game {
     renderer: Renderer,
@@ -320,6 +242,8 @@ pub struct Game {
     /// cycled.
     palette: Palette,
     cycle: Cycle,
+    /// Whether textures with an unlit twin wear it now.
+    unlit: bool,
     day: Day,
     stars: Stars,
     level: Level,
@@ -394,7 +318,7 @@ pub struct Game {
 impl Game {
     pub fn from_pak(pak: &Pak) -> Result<Self, String> {
         let (map, entities) = Source::open(pak, &REGISTRY, MAP_NAME)?;
-        let assets = Assets::from_pak(pak);
+        let assets = Assets::from_pak(pak).dense(TEXELS);
         let mut game = Game {
             renderer: Renderer::new(IW, IH),
             palette: Palette {
@@ -402,6 +326,7 @@ impl Game {
             },
             assets,
             cycle: Cycle::default(),
+            unlit: false,
             day: Day::default(),
             stars: Stars::new(1, &NIGHT),
             level: Level::default(),
@@ -460,7 +385,10 @@ impl Game {
     /// parse leaves the world as it stands.
     pub fn apply_pak(&mut self, pak: &Pak) {
         self.music.apply_pak(pak);
+        let unlit = self.unlit;
+        self.dress(false);
         let changed = self.assets.apply(pak);
+        self.dress(unlit);
         match self.map.reload(pak, &REGISTRY, changed.rebind) {
             Ok(Some(entities)) => {
                 self.set_world(&entities);
@@ -530,6 +458,7 @@ impl Game {
             self.relight();
         }
         self.burn_lamps(dt);
+        play(&mut self.level.world, &self.day.rig(), capped);
         self.level.note_doors();
         edit::fall(self, capped);
         (self.cycle).apply(&self.assets.palette, &mut self.palette, self.elapsed);
@@ -612,6 +541,7 @@ impl Game {
     /// Night lamps catch at dusk and die at dawn; every flickering light flickers.
     fn burn_lamps(&mut self, dt: f32) {
         let dark = daylight(self.day.time) < DUSK;
+        let mut burning = None;
         let lamps =
             (self.level.world).query_mut::<(&mut Flicker, &mut Shine, Option<&NightLamp>)>();
         for (flicker, shine, night) in lamps {
@@ -621,6 +551,31 @@ impl Game {
                 flicker.quench(dt, DIE);
             }
             shine.brightness = flicker.brightness();
+            if night.is_some() {
+                burning = Some(burning.unwrap_or(false) || flicker.level >= 0.5);
+            }
+        }
+        self.dress(!burning.unwrap_or(dark));
+    }
+
+    /// Put every texture with an unlit twin in it when `unlit`, and back in
+    /// its own when not: the two trade places, so faces need no telling.
+    fn dress(&mut self, unlit: bool) {
+        if self.unlit == unlit {
+            return;
+        }
+        self.unlit = unlit;
+        let pairs: Vec<(usize, usize)> = (self.assets.textures.iter().enumerate())
+            .filter_map(|(i, (name, lit))| {
+                let twin = format!("{name}{OFF}");
+                let j = (self.assets.textures.iter()).position(|(n, _)| *n == twin)?;
+                (self.assets.textures[j].1.size() == lit.size()).then_some((i, j))
+            })
+            .collect();
+        let textures = Arc::make_mut(&mut self.assets.textures);
+        for (i, j) in pairs {
+            let twin = textures[j].1.clone();
+            textures[j].1 = std::mem::replace(&mut textures[i].1, twin);
         }
     }
 
@@ -1011,28 +966,26 @@ impl Game {
             true => BLUR.0 + (1.0 - BLUR.0) * smoothstep((v.distance(eye) - BLUR.1) / BLUR.2),
             false => 1.0,
         };
-        let mut carry = |solid: &Solid, part: Range<usize>| {
-            let normals = smooth_normals(&solid.tris, BODY.crease);
-            let sc = solid.angle.sin_cos();
-            for (mut tri, normals) in posed(solid, &solid.tris[part.clone()]).zip(&normals[part]) {
+        let mut carry = |arm: &Arm, part: Range<usize>| {
+            let (solid, normals) = (&arm.solid, &arm.normals()[part.clone()]);
+            for (mut tri, normals) in posed(solid, &solid.tris[part]).zip(normals) {
                 for ((light, v), normal) in tri.light.iter_mut().zip(tri.v).zip(normals) {
-                    let lit = lit_by(&near, &bright, *light, v, turn(*normal, sc), None);
-                    *light = lit * shade(v);
+                    *light = lit_by(&near, &bright, *light, v, *normal, None) * shade(v);
                 }
                 queue.push(&tri, None);
             }
         };
         if let Some((_, arm)) = self.hand.as_ref().filter(|_| unscoped) {
-            carry(&arm.solid, 0..arm.solid.tris.len());
+            carry(arm, 0..arm.solid.tris.len());
             let clip = self.clip.as_ref().filter(|_| self.loaded);
             let parts = [self.slide.as_ref(), clip];
             for part in parts.into_iter().flatten() {
-                carry(&part.solid, 0..part.holds());
+                carry(part, 0..part.holds());
             }
         }
         if let Some((off, Some(clip))) = self.off.as_ref().filter(|_| self.hand.is_some()) {
             let from = if *clip { 0 } else { off.holds() };
-            carry(&off.solid, from..off.solid.tris.len());
+            carry(off, from..off.solid.tris.len());
         }
         let named = |name: &str| {
             let tex = textures.iter().position(|(n, _)| n == name)?;
@@ -1232,6 +1185,7 @@ impl Host for Game {
 
 impl shell::Game for Game {
     const NAME: &'static str = "cy";
+    const TITLE: &'static str = "Parousia";
     const MAP: &'static str = MAP_NAME;
     const ASSETS: &'static str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets");
 
@@ -1395,5 +1349,125 @@ impl shell::Game for Game {
 
     fn note_music(&mut self, view: &Snapshot, dt: f32) {
         self.editor.note_music(view, dt)
+    }
+}
+
+/// The keys held.
+#[derive(Clone, Copy, Default)]
+struct Held {
+    fwd: bool,
+    back: bool,
+    left: bool,
+    right: bool,
+    jump: bool,
+    down: bool,
+    use_: bool,
+}
+
+/// Marks a lamp that burns only by night.
+struct NightLamp;
+
+/// What use would work, were it pressed now.
+#[derive(Clone, Copy)]
+enum Target {
+    Door(Entity),
+    Item(Entity, Stack),
+}
+
+/// What this game spawns of its own from a map's points: its lights, and
+/// its items as things to pick up.
+struct Things;
+
+impl Outfit for Things {
+    fn takes(&mut self, world: &mut World, _: &mut Builder, _: &[PakModel], point: &Point) -> bool {
+        let name = point.class.name;
+        if !matches!(name, "light" | "light_flicker" | "light_night" | "light_neon") {
+            return false;
+        }
+        let shine = Shine {
+            pos: point.origin,
+            brightness: if matches!(name, "light_night" | "light_neon") { 0.0 } else { 1.0 },
+        };
+        let light = world.spawn((Classname(name), Light::read(point.entity), shine));
+        let flicker = Flicker {
+            level: shine.brightness,
+            fire: true,
+            ..Flicker::default()
+        };
+        match name {
+            "light_night" => world.insert(light, (flicker, NightLamp)),
+            "light_neon" => {
+                let steady = Flicker { fire: false, ..flicker };
+                world.insert(light, (steady, NightLamp))
+            }
+            "light_flicker" => world.insert_one(light, flicker),
+            _ => Ok(()),
+        }
+        .expect("the light was just spawned");
+        true
+    }
+
+    fn outfit(
+        &mut self,
+        world: &mut World,
+        b: &mut Builder,
+        models: &[PakModel],
+        spawned: &Spawned,
+    ) {
+        // A body lights itself as it is posed.
+        if !spawned.pose.card && world.get::<&Body>(spawned.prop).is_err() {
+            let mut solid = (world.get::<&mut Solid>(spawned.prop)).expect("a prop is a solid");
+            relight_smooth(&mut solid, b.light, CREASE);
+        }
+        let Some(def) = item(spawned.point.class.name) else {
+            return;
+        };
+        let mut stack = Stack::new(def);
+        if def.gun.is_some() && text_key(spawned.point.entity, &GUN, "empty") == "1" {
+            stack.rounds = None;
+        }
+        let lying = lying(b, models, stack, spawned.pose);
+        (world.insert(spawned.prop, (lying, Pickup(stack)))).expect("the prop was just spawned");
+    }
+}
+
+/// Every catalogue item's picture, from its models and their skins; a blank
+/// where the pak has none of them.
+fn icons(models: &[PakModel], textures: &[(String, Texture)], palette: &Palette) -> Vec<Picture> {
+    let shades = Shades::new(palette);
+    (ITEMS.iter())
+        .map(|def| {
+            let size = (def.size.0 as usize * CELL, def.size.1 as usize * CELL);
+            let parts: Vec<(&PakModel, &Texture)> = (def.parts(true))
+                .filter_map(|part| {
+                    let skin = format!("{SKIN_PREFIX}{part}");
+                    let model = models.iter().find(|m| m.name == part)?;
+                    Some((model, &textures.iter().find(|(name, _)| *name == skin)?.1))
+                })
+                .collect();
+            match parts.is_empty() {
+                false => icon(&parts, &shades, size, def.view),
+                true => Picture {
+                    w: size.0,
+                    h: size.1,
+                    indices: vec![0; size.0 * size.1],
+                },
+            }
+        })
+        .collect()
+}
+
+/// How the player moves: a walking pace that stops where it is told to, not
+/// the engine's default run.
+fn walk_params() -> MoveParams {
+    let gravity: f32 = 900.0;
+    MoveParams {
+        gravity,
+        stop_speed: 120.0,
+        friction: 8.0,
+        accelerate: 8.0,
+        max_speed: 230.0,
+        jump_speed: (2.0 * gravity * 45.0).sqrt(),
+        ..MoveParams::default()
     }
 }

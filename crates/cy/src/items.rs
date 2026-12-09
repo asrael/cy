@@ -3,56 +3,6 @@
 use crate::skills::{PISTOLS, RIFLES};
 use crate::weapon::{PISTOL_SWAP, RIFLE_SWAP, Recoil, Swap};
 
-pub struct ItemDef {
-    /// The point class a map places it as.
-    pub class: &'static str,
-    pub name: &'static str,
-    pub about: &'static str,
-    pub model: &'static str,
-    /// The cells it takes in the inventory, across and down.
-    pub size: (u8, u8),
-    /// How its icon shows it: degrees turned about +Z, then tipped toward
-    /// the eye.
-    pub view: (f32, f32),
-    /// How many of it one inventory spot holds.
-    pub most: u16,
-    pub gun: Option<Gun>,
-}
-
-impl ItemDef {
-    /// The models it is drawn from, all about one origin: its own, a gun's
-    /// slide, and with `clip` the clip in it.
-    pub fn parts(&self, clip: bool) -> impl Iterator<Item = &'static str> {
-        let gun = self.gun.as_ref();
-        let clip = gun.filter(|_| clip).and_then(|gun| item(gun.clip));
-        let clip = clip.map(|clip| clip.model);
-        let parts = [Some(self.model), gun.and_then(|gun| gun.slide), clip];
-        parts.into_iter().flatten()
-    }
-}
-
-/// What makes an item a gun.
-pub struct Gun {
-    /// The rounds its magazine holds.
-    pub rounds: u16,
-    /// The class of the clip that fills it.
-    pub clip: &'static str,
-    /// The sound of a shot.
-    pub shot: &'static str,
-    /// The least time between its shots, in seconds, and whether it goes on
-    /// firing while the trigger is held.
-    pub pace: f32,
-    pub auto: bool,
-    /// The skill that handles it, of `SKILLS`.
-    pub skill: usize,
-    pub recoil: Recoil,
-    /// How many times its scope enlarges the view, if it has one.
-    pub scope: Option<f32>,
-    pub swap: &'static Swap,
-    /// The model of its slide, thrown back by each shot, if one is seen.
-    pub slide: Option<&'static str>,
-}
-
 pub static ITEMS: [ItemDef; 4] = [
     ItemDef {
         class: "weapon_pistol",
@@ -125,6 +75,56 @@ pub static ITEMS: [ItemDef; 4] = [
         gun: None,
     },
 ];
+
+/// What makes an item a gun.
+pub struct Gun {
+    /// The rounds its magazine holds.
+    pub rounds: u16,
+    /// The class of the clip that fills it.
+    pub clip: &'static str,
+    /// The sound of a shot.
+    pub shot: &'static str,
+    /// The least time between its shots, in seconds, and whether it goes on
+    /// firing while the trigger is held.
+    pub pace: f32,
+    pub auto: bool,
+    /// The skill that handles it, of `SKILLS`.
+    pub skill: usize,
+    pub recoil: Recoil,
+    /// How many times its scope enlarges the view, if it has one.
+    pub scope: Option<f32>,
+    pub swap: &'static Swap,
+    /// The model of its slide, thrown back by each shot, if one is seen.
+    pub slide: Option<&'static str>,
+}
+
+pub struct ItemDef {
+    /// The point class a map places it as.
+    pub class: &'static str,
+    pub name: &'static str,
+    pub about: &'static str,
+    pub model: &'static str,
+    /// The cells it takes in the inventory, across and down.
+    pub size: (u8, u8),
+    /// How its icon shows it: degrees turned about +Z, then tipped toward
+    /// the eye.
+    pub view: (f32, f32),
+    /// How many of it one inventory spot holds.
+    pub most: u16,
+    pub gun: Option<Gun>,
+}
+
+impl ItemDef {
+    /// The models it is drawn from, all about one origin: its own, a gun's
+    /// slide, and with `clip` the clip in it.
+    pub fn parts(&self, clip: bool) -> impl Iterator<Item = &'static str> {
+        let gun = self.gun.as_ref();
+        let clip = gun.filter(|_| clip).and_then(|gun| item(gun.clip));
+        let clip = clip.map(|clip| clip.model);
+        let parts = [Some(self.model), gun.and_then(|gun| gun.slide), clip];
+        parts.into_iter().flatten()
+    }
+}
 
 pub fn item(class: &str) -> Option<&'static ItemDef> {
     ITEMS.iter().find(|def| def.class == class)

@@ -1,12 +1,6 @@
 //! The HUD, and the data screens behind it under a bar of tabs, drawn over
 //! the scene on their own pixel grid (about 720 rows) in palette colours.
 
-use crate::inventory::{COLS, Inventory, ROWS, Stack};
-use crate::items::{ITEMS, ItemDef};
-use crate::skills::{RANKS, SKILLS};
-use crate::weapon::{GLASS, HEAT, Pickup};
-use crate::{Game, Target};
-
 use pxl8::inventory::BAR;
 use pxl8::palette::RAMP_STEPS;
 use pxl8::raster::bayer;
@@ -15,71 +9,80 @@ use pxl8::ui::{CHAR, Inks, LINE, Painter, Picture, Rect, scale_for, wrap};
 use pxl8_world::door::Swing;
 use pxl8_world::solid::Solid;
 
+use crate::inventory::{COLS, Inventory, ROWS, Stack};
+use crate::items::{ITEMS, ItemDef};
+use crate::skills::{RANKS, SKILLS};
+use crate::weapon::{GLASS, HEAT, Pickup};
+use crate::{Game, Target};
+
+const BLACK: u8 = ink(0, 1);
+const BODY: (i32, i32) = (620, 296);
+
 /// An icon's texels to an inventory cell, each way.
 pub const CELL: usize = 40;
-pub const FULL_HEALTH: f32 = 100.0;
-/// Seconds a note stays up, the last of them fading.
-const NOTE_SECS: f32 = 5.0;
-const FADE: f32 = 0.5;
-const NOTES: usize = 5;
 
-const UI_ROWS: f32 = 720.0;
-const METRE: f32 = 32.0;
-const GAP: i32 = 10;
-const BODY: (i32, i32) = (620, 296);
-const TAB: (i32, i32) = (140, 20);
-const SEGMENTS: i32 = 10;
-/// Characters to a line of an item's description.
-const WRAP: usize = 25;
-
-const fn ink(ramp: u8, step: u8) -> u8 {
-    ramp * RAMP_STEPS as u8 + step
-}
-
-const INK: u8 = ink(13, 13);
 const DIM: u8 = ink(13, 7);
-const STROKE: u8 = ink(0, 8);
+
+/// Seconds a note takes to fade, the last of those it stays up.
+const FADE: f32 = 0.5;
+
 const FAINT: u8 = ink(0, 4);
-const RAISED: u8 = ink(0, 3);
-const PLATE: u8 = ink(0, 2);
-const BLACK: u8 = ink(0, 1);
+
+/// The ramp the fibre of a scope's housing is painted in.
+const FIBRE: u8 = 9;
+
+/// Health when unhurt; the meter is full at it.
+pub const FULL_HEALTH: f32 = 100.0;
+
+const GAP: i32 = 10;
 const HOT: u8 = ink(12, 10);
-const WARN: u8 = ink(14, 10);
+const INK: u8 = ink(13, 13);
+
 const INKS: Inks = Inks {
     text: INK,
     shadow: BLACK,
     plain: PLATE,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tab {
-    Inventory,
-    Character,
-    Map,
-    Messages,
-}
+/// The light a scope's housing sits under: from above and a little to the
+/// left.
+const LIGHT: (f32, f32) = (-0.5, -0.87);
 
-impl Tab {
-    const ALL: [Tab; 4] = [Tab::Inventory, Tab::Character, Tab::Map, Tab::Messages];
+/// The red a scope's aiming mark is lit in.
+const MARK: u8 = ink(FIBRE, 12);
 
-    fn key(self) -> (Key, &'static str) {
-        match self {
-            Tab::Inventory => (Key::I, "I INVENTORY"),
-            Tab::Character => (Key::P, "P CHARACTER"),
-            Tab::Map => (Key::M, "M MAP"),
-            Tab::Messages => (Key::T, "T MESSAGES"),
-        }
-    }
+/// The ramp the metal of a scope's housing is painted in.
+const METAL: u8 = 2;
 
-    /// The tab `key` brings up.
-    pub fn of(key: Key) -> Option<Tab> {
-        Tab::ALL.into_iter().find(|tab| tab.key().0 == key)
-    }
+const METRE: f32 = 32.0;
 
-    /// The tab called `name`, as the console says it.
-    pub fn named(name: &str) -> Option<Tab> {
-        (Tab::ALL.into_iter()).find(|tab| tab.key().1[2..].eq_ignore_ascii_case(name))
-    }
+/// The most notes kept at once.
+const NOTES: usize = 5;
+
+/// Seconds a note stays up.
+const NOTE_SECS: f32 = 5.0;
+
+const PLATE: u8 = ink(0, 2);
+const RAISED: u8 = ink(0, 3);
+
+/// The ramp the rubber of a scope's housing is painted in.
+const RUBBER: u8 = 0;
+
+const SEGMENTS: i32 = 10;
+const STROKE: u8 = ink(0, 8);
+const TAB: (i32, i32) = (140, 20);
+const UI_ROWS: f32 = 720.0;
+const WARN: u8 = ink(14, 10);
+
+/// Characters to a line of an item's description.
+const WRAP: usize = 25;
+
+enum Hit {
+    Belt(usize),
+    Body,
+    Cell(u8, u8),
+    Off,
+    Tab(Tab),
 }
 
 #[derive(Default)]
@@ -134,14 +137,6 @@ struct Layout {
     inner: Rect,
     grid: Rect,
     belt: Rect,
-}
-
-enum Hit {
-    Tab(Tab),
-    Cell(u8, u8),
-    Belt(usize),
-    Body,
-    Off,
 }
 
 impl Layout {
@@ -202,6 +197,37 @@ impl Layout {
         } else {
             Hit::Off
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Inventory,
+    Character,
+    Map,
+    Messages,
+}
+
+impl Tab {
+    const ALL: [Tab; 4] = [Tab::Inventory, Tab::Character, Tab::Map, Tab::Messages];
+
+    fn key(self) -> (Key, &'static str) {
+        match self {
+            Tab::Inventory => (Key::I, "I INVENTORY"),
+            Tab::Character => (Key::P, "P CHARACTER"),
+            Tab::Map => (Key::M, "M MAP"),
+            Tab::Messages => (Key::T, "T MESSAGES"),
+        }
+    }
+
+    /// The tab `key` brings up.
+    pub fn of(key: Key) -> Option<Tab> {
+        Tab::ALL.into_iter().find(|tab| tab.key().0 == key)
+    }
+
+    /// The tab called `name`, as the console says it.
+    pub fn named(name: &str) -> Option<Tab> {
+        (Tab::ALL.into_iter()).find(|tab| tab.key().1[2..].eq_ignore_ascii_case(name))
     }
 }
 
@@ -278,8 +304,9 @@ impl Game {
     }
 
     /// Draw the HUD, or the screen that is up, over a window `w` by `h` whose
-    /// top `rows` rows the dock leaves showing: the belt stands clear of the
-    /// dock, and the rest keeps its place over the scene.
+    /// top `rows` rows the dock leaves showing: the belt, shown only with a
+    /// screen, stands clear of the dock, and the rest keeps its place over
+    /// the scene.
     pub(crate) fn draw_hud(&mut self, dst: &mut [u32], w: usize, h: usize, rows: usize) {
         let scale = scale_for(h, UI_ROWS);
         let palette = &self.assets.palette;
@@ -289,7 +316,6 @@ impl Game {
         (self.hud.scale, self.hud.size, self.hud.foot) = (scale, size, foot);
         let layout = Layout::new(size, foot);
         let in_hand = self.hand.as_ref().map(|(held, _)| *held);
-        belt(&mut p, layout.belt, &self.inventory, &self.icons, in_hand);
         let Some(tab) = self.hud.tab else {
             vitals(&mut p, self.health);
             compass(&mut p, self.player.yaw);
@@ -310,6 +336,7 @@ impl Game {
             return sight(&mut p, open, prompt);
         };
 
+        belt(&mut p, layout.belt, &self.inventory, &self.icons, in_hand);
         plate(&mut p, layout.bar, 10, PLATE, false, STROKE);
         for (i, each) in Tab::ALL.into_iter().enumerate() {
             let (r, lit) = (layout.tab(i), each == tab);
@@ -475,6 +502,10 @@ impl Game {
     }
 }
 
+const fn ink(ramp: u8, step: u8) -> u8 {
+    ramp * RAMP_STEPS as u8 + step
+}
+
 /// The picture of `def`, from the catalogue's icons.
 fn icon<'a>(icons: &'a [Picture], def: &ItemDef) -> &'a Picture {
     &icons[ITEMS.iter().position(|d| d.class == def.class).unwrap_or(0)]
@@ -625,15 +656,6 @@ fn tally(p: &mut Painter, r: Rect, stack: &Stack) {
     let x = 2 * (r.x + r.w - 5) - (n.len() as f32 * CHAR as f32 * 1.5) as i32;
     p.words_fine(x, 2 * (r.y + 3), &n, INK, 1.5);
 }
-
-/// The ramps a scope's housing is painted in, and the light it sits under:
-/// from above and a little to the left.
-const RUBBER: u8 = 0;
-const METAL: u8 = 2;
-const FIBRE: u8 = 9;
-const LIGHT: (f32, f32) = (-0.5, -0.87);
-/// The red a scope's aiming mark is lit in.
-const MARK: u8 = ink(FIBRE, 12);
 
 /// The step of `ramp` nearest tone `t` at `(x, y)`, dithered between the two
 /// steps `t` lies between.

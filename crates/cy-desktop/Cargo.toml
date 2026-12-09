@@ -2,10 +2,10 @@
 name = "cy-desktop"
 version = "0.1.0"
 edition = "2024"
-default-run = "cy"
+default-run = "parousia"
 
 [[bin]]
-name = "cy"
+name = "parousia"
 path = "src/main.rs"
 
 [dependencies]
