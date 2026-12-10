@@ -775,9 +775,9 @@
     {"model": "armoured_blade_cuff_r", "bone": "fore.R"},
     {"model": "armoured_blade_cuff_l", "bone": "fore.L"},
     {"model": "armoured_blade_hand_r_released", "bone": "hand.R", "skin": "armoured_blade_detail", "when": {"released": 1}},
-    {"model": "armoured_blade_sleeve_r", "bone": "upper.R", "bends": {"fore.R": 0.09}},
+    {"model": "armoured_blade_sleeve_r", "bone": "upper.R", "bends": {"fore.R": 0.052}},
     {"model": "armoured_blade_legging_r", "bone": "thigh.R", "bends": {"shin.R": 0.065}},
-    {"model": "armoured_blade_sleeve_l", "bone": "upper.L", "bends": {"fore.L": 0.09}},
+    {"model": "armoured_blade_sleeve_l", "bone": "upper.L", "bends": {"fore.L": 0.052}},
     {"model": "armoured_blade_legging_l", "bone": "thigh.L", "bends": {"shin.L": 0.065}}
   ]
 }
