@@ -1560,17 +1560,17 @@
 "classname" "npc"
 "origin" "130 32 0"
 "angle" "180"
-"model" "trooper"
+"model" "corpo_trooper"
 }
 {
 "classname" "npc"
 "origin" "130 0 0"
 "angle" "180"
-"model" "armoured_blade"
+"model" "cultist_blade"
 }
 {
 "classname" "npc"
 "origin" "130 -32 0"
 "angle" "180"
-"model" "cutwater"
+"model" "corpo_officer"
 }
