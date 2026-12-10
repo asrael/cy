@@ -1558,24 +1558,6 @@
 }
 {
 "classname" "npc"
-"origin" "-200 32 0"
-"angle" "180"
-"model" "trooper"
-}
-{
-"classname" "npc"
-"origin" "-200 0 0"
-"angle" "180"
-"model" "armoured_blade"
-}
-{
-"classname" "npc"
-"origin" "-200 -32 0"
-"angle" "180"
-"model" "cutwater"
-}
-{
-"classname" "npc"
 "origin" "130 32 0"
 "angle" "180"
 "model" "trooper"
