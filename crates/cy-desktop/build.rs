@@ -13,5 +13,7 @@ fn main() {
     let out_dir = env::var("OUT_DIR").expect("cargo sets OUT_DIR");
     let out_path = Path::new(&out_dir).join("game.pak");
     fs::write(&out_path, &pak).unwrap_or_else(|e| panic!("{}: {e}", out_path.display()));
-    println!("cargo::rerun-if-changed={}", assets_dir.display());
+    if env::var("PROFILE").as_deref() == Ok("release") {
+        println!("cargo::rerun-if-changed={}", assets_dir.display());
+    }
 }
