@@ -44,6 +44,7 @@ use pxl8_world::level::{Level, Source, sweep_box};
 use pxl8_world::light::{DIE, Flicker, Light, PointLight, Shine, lit_by};
 use pxl8_world::prop::{Outfit, Point, Spawned};
 use pxl8_world::render::{Renderer, View};
+use pxl8_world::skyline::Skyline;
 use pxl8_world::solid::{Openable, Solid, posed, relight_smooth};
 use pxl8_world::{Entity, World};
 
@@ -394,6 +395,16 @@ impl Game {
                 self.set_world(&entities);
                 self.log(LogLevel::Info, format!("{}: reloaded", self.map.name));
             }
+            // The map stands, but its skyline may have been repainted.
+            Ok(None) if !changed.textures.is_empty() => {
+                let textures = &self.assets.textures;
+                let named = |name: &String| textures.iter().position(|(n, _)| n == name);
+                if let Some(skyline) = &mut self.renderer.skyline
+                    && changed.textures.iter().filter_map(named).any(|tex| skyline.shows(tex))
+                {
+                    skyline.fit(textures, &self.assets.palette);
+                }
+            }
             Ok(None) => {}
             Err(e) => self.log(LogLevel::Error, e),
         }
@@ -407,13 +418,19 @@ impl Game {
         let (textures, models) = (&self.assets.textures, &self.assets.models);
         let (level, said) = Level::build(&REGISTRY, entities, textures, models, &rig, &mut Things);
         self.level = level;
+        // The far city the map stands in, if it names one.
+        let (skyline, unseen) = match Skyline::from_map(entities, textures, &self.assets.palette) {
+            Ok(skyline) => (skyline, None),
+            Err(said) => (None, Some(said)),
+        };
+        self.renderer.skyline = skyline;
         (self.inventory, self.hand, self.target) = (Inventory::default(), None, None);
         self.holes.clear();
         self.icons = icons(models, textures, &self.assets.palette);
         self.level.shine(&rig);
         let (start, complaints) = player_start(entities);
         self.start = start.unwrap_or_else(|| (self.level.brushwork.open_spot(&self.params), 0.0));
-        for line in said.into_iter().chain(complaints) {
+        for line in said.into_iter().chain(complaints).chain(unseen) {
             self.log(LogLevel::Warn, line);
         }
     }
@@ -829,6 +846,10 @@ impl Game {
         let ahead = eye + Vec3::new(yaw.cos(), yaw.sin(), 0.0) * ROOM;
         let room = clear_ahead(eye, yaw, ROOM, &self.worlds(eye, ahead));
         let (across, dip) = self.feel.carry(SWING, DIP);
+        // The hold is a place in the world, which a wider frame shows nearer
+        // its middle: it goes out with the frame's width.
+        let (w, h) = (self.renderer.width, self.renderer.height);
+        let across = across + BODY.hold.y * ((w * IH) as f32 / (h * IW) as f32 - 1.0);
         let swung = Vec3::new(yaw.sin(), -yaw.cos(), 0.0) * across - Vec3::Z * dip;
         let held = eye + swung * (1.0 - self.aim);
         let spent = 1.0 - self.reload / RELOAD_SECS;

@@ -1,4 +1,4 @@
 {
   "namespace": "cy",
-  "cutout": ["flash", "glass", "hole", "spark"]
+  "cutout": ["flash", "glass", "hole", "skyline_far", "skyline_far_night", "skyline_mid", "skyline_mid_night", "skyline_near", "skyline_near_night", "spark"]
 }

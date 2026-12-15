@@ -2,6 +2,26 @@
 // Format: Valve
 {
 "classname" "worldspawn"
+"skyline" "skyline_mid"
+"skyline_horizon" "0.0625"
+"skyline_turn" "180"
+"skyline_haze" "0.15"
+"skyline_night" "skyline_mid_night"
+"skyline_exposure" "1.25"
+"skyline2" "skyline_near"
+"skyline2_repeat" "2"
+"skyline2_distance" "2400"
+"skyline2_horizon" "0.078125"
+"skyline2_haze" "0.15"
+"skyline2_night" "skyline_near_night"
+"skyline2_exposure" "1.25"
+"skyline3" "skyline_far"
+"skyline3_horizon" "0.125"
+"skyline3_turn" "180"
+"skyline3_haze" "0.6"
+"skyline3_night" "skyline_far_night"
+"skyline3_exposure" "1.25"
+"skyline_centre" "0 0 48"
 {
 ( -416 512 -8 ) ( -416 -512 -8 ) ( -512 -512 -8 ) asphalt [ 1 0 0 0 ] [ 0 -1 0 0 ] 0 1 1
 ( -512 -512 -24 ) ( -416 -512 -24 ) ( -416 512 -24 ) asphalt [ 1 0 0 0 ] [ 0 -1 0 0 ] 0 1 1
@@ -1516,7 +1536,7 @@
 {
 "classname" "light_night"
 "origin" "-65 -184 126"
-"color" "255 200 90"
+"color" "255 160 90"
 "radius" "448"
 }
 {
@@ -1553,7 +1573,7 @@
 {
 "classname" "light_night"
 "origin" "-58.95 -184 143.15"
-"color" "255 200 90"
+"color" "255 160 90"
 "radius" "34"
 }
 {
