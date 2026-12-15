@@ -1241,7 +1241,7 @@ impl shell::Game for Game {
         }
         if let Some(tab) = Tab::of(key) {
             if down {
-                self.show(Some(tab).filter(|_| self.hud.tab != Some(tab)));
+                self.show((self.hud.tab != Some(tab)).then_some(tab));
             }
             return;
         }
